@@ -1,82 +1,212 @@
-Dans ce cas, je te conseille de supprimer `api.ts`. Tu n'en as pas besoin.
 
-Puisque ton API locale est déjà intégrée dans Next.js via `app/apilocal/.../route.ts`, tu peux utiliser directement `fetch()` dans tes services.
+# ============================================================
+# Microsoft Edge - Internet Explorer Mode Configuration
+# Multi-sites | Windows 10 / Windows 11
+# ============================================================
 
-### 1\. Variables `.env.local`
+$ErrorActionPreference = "Stop"
 
-```env
-NEXT_PUBLIC_API_EXTERNAL=https://api.mondomaine.com
-NEXT_PUBLIC_IS_LOCAL=true
-```
+# ------------------------------------------------------------
+# 1. Vérification des droits administrateur
+# ------------------------------------------------------------
 
-Pas besoin de `API_LOCAL`, puisque les routes locales utilisent directement Next.js.
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identity)
 
-### 2\. Architecture
+if (-not $principal.IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)) {
+    Write-Host "Redemarrage en administrateur..." -ForegroundColor Yellow
 
-```text
-src/
-├── app/
-│   ├── apilocal/
-│   │   ├── documents/
-│   │   │   └── route.ts
-│   │   └── actualites/
-│   │       └── route.ts
-│   │
-│   ├── documents/
-│   │   └── page.tsx
-│   │
-│   └── actualites/
-│       └── page.tsx
-│
-├── services/
-│   ├── documents.service.ts
-│   └── actualites.service.ts
-│
-└── types/
-```
+    $scriptPath = $PSCommandPath
 
-### 3\. documents.service.ts
+    if (-not $scriptPath) {
+        Write-Host "Enregistrez d'abord le script dans un fichier .ps1."
+        exit 1
+    }
 
-```typescript
-const isLocal = process.env.NEXT_PUBLIC_IS_LOCAL === "true";
+    Start-Process powershell.exe `
+        -Verb RunAs `
+        -ArgumentList "-NoProfile -File `"$scriptPath`""
 
-const API = isLocal
-  ? "/apilocal"
-  : process.env.NEXT_PUBLIC_API_EXTERNAL;
+    exit
+}
 
-export const getDocuments = async () => {
-  const response = await fetch(`${API}/documents`);
+# ------------------------------------------------------------
+# 2. Vérification de ExecutionPolicy
+# ------------------------------------------------------------
 
-  if (!response.ok) throw new Error("API Error");
+Write-Host "`n=== Execution Policy ===" -ForegroundColor Cyan
 
-  return response.json();
-};
-```
+Get-ExecutionPolicy -List | Format-Table -AutoSize
 
-### 4\. Fonctionnement
+$policy = Get-ExecutionPolicy
 
-Service Next.js
+if ($policy -eq "Restricted" -or $policy -eq "Undefined") {
 
-getDocuments()
+    Write-Host "Tentative d'autorisation pour le processus courant..." `
+        -ForegroundColor Yellow
 
-IS_LOCAL = true
+    try {
+        Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 
-/apilocal
+        Write-Host "ExecutionPolicy Process : $(Get-ExecutionPolicy)" `
+            -ForegroundColor Green
+    }
+    catch {
+        Write-Host "Impossible de modifier ExecutionPolicy." `
+            -ForegroundColor Red
+        Write-Host $_.Exception.Message
+        exit 1
+    }
+}
 
-Route Handler Next.js
+# ------------------------------------------------------------
+# 3. Saisie des sites
+# ------------------------------------------------------------
 
-IS_LOCAL = false
+Write-Host "`n=== Sites a configurer ===" -ForegroundColor Cyan
 
-API externe
+$sites = @()
 
-ASP.NET Core
+do {
+    $url = Read-Host "Adresse du site (laisser vide pour terminer)"
 
-### 5\. Exemple d'appel
+    if ([string]::IsNullOrWhiteSpace($url)) {
+        break
+    }
 
-```typescript
-const documents = await getDocuments();
-```
+    $url = $url.Trim()
 
-Mon conseil : garde uniquement les services métier et utilise `fetch()` directement. C'est plus simple et parfaitement adapté à ton architecture.
+    # Ajouter un schéma si absent
+    if ($url -notmatch "^https?://") {
+        $url = "http://$url"
+    }
 
-Attention : les routes `app/apilocal` sont des Route Handlers Next.js, pas une API locale autonome. Elles peuvent servir de proxy vers ton API .NET. Si elles sont utilisées depuis le navigateur, protège également ces routes et leurs opérations.
+    # Vérifier l'adresse
+    $uri = $null
+
+    if (-not [Uri]::TryCreate(
+        $url,
+        [UriKind]::Absolute,
+        [ref]$uri
+    )) {
+        Write-Host "Adresse invalide : $url" -ForegroundColor Red
+        continue
+    }
+
+    if ($uri.Scheme -notin @("http", "https")) {
+        Write-Host "Seules les adresses HTTP/HTTPS sont acceptees."
+        continue
+    }
+
+    $siteHost = $uri.Authority
+
+    if ($sites -contains $siteHost) {
+        Write-Host "Site deja ajoute : $siteHost" -ForegroundColor Yellow
+        continue
+    }
+
+    $sites += $siteHost
+
+    Write-Host "Ajoute : $siteHost" -ForegroundColor Green
+
+} while ($true)
+
+if ($sites.Count -eq 0) {
+    Write-Host "Aucun site selectionne. Fin du script."
+    exit
+}
+
+# ------------------------------------------------------------
+# 4. Création du fichier XML
+# ------------------------------------------------------------
+
+$folder = "C:\IE-Mode"
+$file = Join-Path $folder "sites.xml"
+
+New-Item -Path $folder -ItemType Directory -Force | Out-Null
+
+$xml = New-Object System.Xml.XmlDocument
+
+$declaration = $xml.CreateXmlDeclaration("1.0", "UTF-8", $null)
+$xml.AppendChild($declaration) | Out-Null
+
+$root = $xml.CreateElement("site-list")
+$root.SetAttribute("version", "1")
+$xml.AppendChild($root) | Out-Null
+
+foreach ($site in $sites) {
+
+    $siteNode = $xml.CreateElement("site")
+    $siteNode.SetAttribute("url", $site)
+
+    $compat = $xml.CreateElement("compat-mode")
+    $compat.InnerText = "IE11"
+
+    $open = $xml.CreateElement("open-in")
+    $open.InnerText = "IE11"
+
+    $siteNode.AppendChild($compat) | Out-Null
+    $siteNode.AppendChild($open) | Out-Null
+
+    $root.AppendChild($siteNode) | Out-Null
+}
+
+$xml.Save($file)
+
+# ------------------------------------------------------------
+# 5. Configuration des stratégies Edge
+# ------------------------------------------------------------
+
+$policyPath = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
+
+New-Item -Path $policyPath -Force | Out-Null
+
+# Activer IE Mode
+New-ItemProperty `
+    -Path $policyPath `
+    -Name "InternetExplorerIntegrationLevel" `
+    -PropertyType DWord `
+    -Value 1 `
+    -Force | Out-Null
+
+# Définir le fichier XML
+New-ItemProperty `
+    -Path $policyPath `
+    -Name "InternetExplorerIntegrationSiteList" `
+    -PropertyType String `
+    -Value "file:///C:/IE-Mode/sites.xml" `
+    -Force | Out-Null
+
+# ------------------------------------------------------------
+# 6. Actualisation des stratégies
+# ------------------------------------------------------------
+
+Write-Host "`nActualisation des strategies..." -ForegroundColor Cyan
+
+gpupdate /target:computer /force
+
+# ------------------------------------------------------------
+# 7. Résultat
+# ------------------------------------------------------------
+
+Write-Host "`n====================================" -ForegroundColor Green
+Write-Host " CONFIGURATION TERMINEE "
+Write-Host "====================================" -ForegroundColor Green
+
+Write-Host "`nSites configures :"
+
+$sites | ForEach-Object {
+    Write-Host " - $_" -ForegroundColor Green
+}
+
+Write-Host "`nFichier XML : $file"
+
+Write-Host "`nVerification dans Edge :"
+Write-Host "edge://policy"
+Write-Host "edge://compat/enterprise"
+
+Write-Host "`nFermez et relancez Microsoft Edge."
+
+Read-Host "`nAppuyez sur Entree pour terminer"
